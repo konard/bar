@@ -7,6 +7,9 @@ namespace fs = std::filesystem;
 
 namespace bar {
 
+template<typename F>
+concept entry_visitor = std::invocable<F, const fs::path&, uint64_t>;
+
 class entry {
   fs::path path_;
   header_t header_;

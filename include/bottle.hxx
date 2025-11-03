@@ -4,10 +4,11 @@
 #include <filesystem>
 #include <stdexcept>
 #include <fstream>
-#include <concepts>
 #include "header.hxx"
 #include "entry.hxx"
 #include "sys.hxx"
+
+#include "io/copy.hxx"
 
 namespace fs = std::filesystem;
 namespace chrono = std::chrono;
@@ -73,26 +74,29 @@ struct bottle {
     output_.write(path_str.data(), header.path);
   }
 
-  void write_entry(header_t header, const fs::path& rel, std::istream& input) {
+  auto write_entry(header_t header, const fs::path& rel, std::istream& input)
+      -> uint64_t {
     write_entry(header, rel);
     if (header.type == entry_type::reg && header.data > 0) {
-      output_ << input.rdbuf();
+      return io::copy(input, output_);
     }
+    return 0;
   }
 
-  auto write_file(const fs::path& path) {
+  auto write_file(const fs::path& path) -> uint64_t {
     if (auto header_opt = sys::header_from(path)) {
       std::ifstream in(path, ios::binary);
-      write_entry(*header_opt, path.filename(), in);
+      return write_entry(*header_opt, path.filename(), in);
     }
+    return 0;
   }
 
   void write_dir_all(const fs::path& path) {
     write_dir_all(path, [](const fs::path&, uint64_t) {});
   }
 
-  template <std::invocable<const fs::path&, uint64_t> F>
-  void write_dir_all(const fs::path& path, F visitor) {
+  template <entry_visitor F>
+  void write_dir_all(const fs::path& path, F&& visitor) {
     auto base = path.parent_path();
 
     if (auto header_opt = sys::header_from(path)) {
@@ -105,8 +109,8 @@ struct bottle {
 
         if (item.is_regular_file()) {
           std::ifstream in(item.path(), ios::binary);
-          write_entry(*header_opt, rel, in);
-          visitor(rel, header_opt->data);  // TODO !should it touch directories?
+          auto bytes = write_entry(*header_opt, rel, in);
+          visitor(rel, bytes);  // TODO !should we touch directories?
         } else {
           write_entry(*header_opt, rel);
         }

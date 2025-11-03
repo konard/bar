@@ -9,6 +9,11 @@
 
 namespace bar::sys {
 
+#ifdef ESP_PLATFORM  // ESP-IDF build system defines ESP_PLATFORM
+constexpr size_t default_buf = 512;
+#else
+constexpr size_t default_buf = 8 * 1024;
+#endif
 constexpr bool is_little_endian = (std::endian::native == std::endian::little);
 
 template <std::integral T>

@@ -5,9 +5,11 @@
 #include <filesystem>
 #include <bar.hxx>
 #include <numeric>
+#include <optional>
 
 #include "fmt.hxx"
 #include "sad/sad.hxx"
+#include "src/sad/progress.hxx"
 
 namespace fs = std::filesystem;
 namespace ranges = std::ranges;
@@ -43,20 +45,24 @@ struct add_t {
   std::vector<fs::path> inputs;
 };
 
-auto add(const config_t& config, const add_t& args) -> int {
-  std::optional<ProgressBar> progress;
-
+auto add_progress(config_t config, const std::vector<fs::path>& inputs,
+                  std::optional<ProgressBar>* progress) {
 #if HAVE_BARKEEP
   if (!config.sad) {
     uint64_t files = 0;
-    auto total_size = std::transform_reduce(
-        args.inputs.begin(), args.inputs.end(), uint64_t(0), std::plus{},
-        [&files](auto&& path) { return size_of(path, &files); });
+    auto bytes =
+        std::transform_reduce(inputs.begin(), inputs.end(), uint64_t(0), std::plus{},
+                              [&files](auto&& path) { return size_of(path, &files); });
     if (files > 1) {
-      progress.emplace(files, total_size);
+      progress->emplace(files, bytes);
     }
   }
 #endif
+}
+
+auto add(const config_t& config, const add_t& args) -> int {
+  std::optional<ProgressBar> progress;
+  add_progress(config, args.inputs, &progress);
 
   std::ofstream out(args.archive, ios::binary);
   auto bottle = bar::bottle(out);
@@ -69,7 +75,7 @@ auto add(const config_t& config, const add_t& args) -> int {
         }
       });
     } else if (fs::is_regular_file(path)) {
-      bottle.write_file(path);
+      bottle.write_file(path); // TODO !capture in progress
     } else {
       fmt::eprintln("warning: skipping unsupported file type: {}", path.string());
     }
@@ -82,14 +88,44 @@ struct extract_t {
   fs::path output;
 };
 
-auto extract(const extract_t& args) -> int {
+auto extract_progress(config_t config, const fs::path& archive,
+                      std::optional<ProgressBar>* progress) {
+#if HAVE_BARKEEP
+  if (!config.sad) {
+    uint64_t files = 0;
+    uint64_t bytes = 0;
+
+    std::ifstream in(archive, ios::binary);
+    bar::opener op(in);
+
+    while (auto entry_opt = op.next_entry()) {
+      files += 1;
+      bytes += entry_opt->size();
+      op.skip(*entry_opt);
+    }
+
+    if (files > 1) {
+      progress->emplace(files, bytes);
+    }
+  }
+#endif
+}
+
+auto extract(config_t config, const extract_t& args) -> int {
   fs::create_directories(args.output);
+
+  auto progress = std::optional<ProgressBar>();
+  extract_progress(config, args.archive, &progress);
 
   std::ifstream in(args.archive, ios::binary);
   bar::opener op(in);
 
   while (auto entry_opt = op.next_entry()) {
-    op.unpack(*entry_opt, args.output);
+    op.unpack(*entry_opt, args.output, [&progress](const fs::path& _, uint64_t size) {
+      if (progress) {
+        progress->inc(size);
+      }
+    });
   }
 
   return EXIT_SUCCESS;

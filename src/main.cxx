@@ -46,7 +46,7 @@ auto extract_cmd(ArgumentParser& cmd) {
     extract_t args;
     args.archive = cmd.get<std::string>("archive");
     args.output = cmd.get<std::string>("-o");
-    extract(args);
+    extract(config, args);
   };
 
   return subcommand_t(cmd, handler);

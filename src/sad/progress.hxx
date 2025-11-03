@@ -3,7 +3,6 @@
 #include <atomic>
 #include <cstdint>
 #include <string>
-#include <filesystem>
 
 #include <fmt/format.h>
 #include <barkeep/barkeep.h>
@@ -21,23 +20,24 @@ struct ProgressBar {
   ProgressBar(uint64_t files, uint64_t bytes) {
     auto bar = barkeep::ProgressBar(&bytes_, {
                                                  .total = mb(bytes),
-                                                 .format = "{speed:.1f} MB/s {bar}",
+                                                 .format = "{bar} {speed:.1f} MB/s",
                                                  .speed = 0.0,
                                                  .speed_unit = "MB/s",
                                                  .style = Style::Rich,
                                                  .show = false,
                                              });
 
-    auto format = fmt::format("{{value}}/{}", files);
+    auto align = std::to_string(files).size();
+    auto format = fmt::format("{{value:0>{0}}}/{1}", align, files);
     auto counter = barkeep::Counter(&files_, {
                                                  .format = format,
                                                  .show = false,
                                              });
-    bar_ = bar | counter;
+    bar_ = counter | bar;
     bar_->show();
   }
 
-  void inc(uint64_t bytes) {
+  void inc(uint64_t bytes) {  // `files` and `bytes` are independent
     files_.fetch_add(1, order::seq_cst);
     bytes_.fetch_add(mb(bytes), order::seq_cst);
   }

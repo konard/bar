@@ -8,7 +8,12 @@
 #include "entry.hxx"
 #include "sys.hxx"
 
+#include "io/copy.hxx"
+#include "io/stream.hxx"
+
 namespace bar {
+
+using ios = std::ios;
 
 class opener {
   std::istream& input_;
@@ -37,33 +42,33 @@ class opener {
   }
 
   void unpack(const entry& entry, const fs::path& path) {
-    auto full_path = path / entry.path();
+    unpack(entry, path, [](const fs::path&, uint64_t) {});
+  }
+
+  template <entry_visitor F>
+  void unpack(const entry& entry, const fs::path& base, F&& visitor) {
+    auto path = base / entry.path();
     if (entry.is_dir()) {
-      fs::create_directories(full_path);
+      fs::create_directories(path);
     } else if (entry.is_reg()) {
-      fs::create_directories(full_path.parent_path());
-      std::ofstream out(full_path, std::ios::binary);
-      if (entry.size() > 0) {
-        // TODO !use less suckless solution
-        std::vector<char> buf(65536);
-        for (uint64_t rem = entry.size(); rem > 0;) {
-          input_.read(buf.data(), std::min<uint64_t>(rem, buf.size()));
-          if (const auto n = input_.gcount()) {
-            out.write(buf.data(), n);
-            rem -= n;
-          } else {
-            break;
-          }
-        }
+      fs::create_directories(path.parent_path());
+      std::ofstream output(path, ios::binary);
+
+      uint64_t bytes = 0;
+      if (auto buf = io::substream_streambuf(input_.rdbuf(), entry.size());
+          entry.size() > 0) {
+        std::istream input(&buf);
+        bytes = io::copy(input, output);
       }
+      visitor(path, bytes);  // TODO !should we touch directories?
     }
 
-    fs::permissions(full_path, entry.perms());
+    fs::permissions(path, entry.perms());
   }
 
   void skip(const entry& entry) {
     if (entry.is_reg() && entry.size() > 0) {
-      input_.seekg(entry.size(), std::ios::cur);
+      input_.seekg(entry.size(), ios::cur);
     }
   }
 };
