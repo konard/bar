@@ -18,7 +18,7 @@ endif
 
 fmt = dependency('fmt', version: ['>=8.1.1'], fallback: ['fmt', 'fmt_dep'])
 argparse = dependency('argparse')
-barkeep = dependency('barkeep', required: get_option('barkeep'))
+indicators = dependency('indicators', required: get_option('indicators'))
 
 inc_dirs = ['include']
 
@@ -26,15 +26,14 @@ src_files = files(
   'src/main.cxx',
 )
 
-if barkeep.found()
-    add_project_arguments('-DHAVE_BARKEEP', language: 'cpp')
-    add_project_arguments('-DBARKEEP_ENABLE_FMT_FORMAT', language: 'cpp')
+if indicators.found()
+    add_project_arguments('-DHAVE_INDICATORS', language: 'cpp')
 endif
 
 executable(
   'bar',
   [src_files],
-  dependencies: [fmt, argparse, barkeep],
+  dependencies: [fmt, argparse, indicators],
   include_directories: inc_dirs,
 )
 

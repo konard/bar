@@ -1,52 +1,98 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
+#include <concepts>
 #include <cstdint>
+#include <format>
+#include <memory>
 #include <string>
 
 #include <fmt/format.h>
-#include <barkeep/barkeep.h>
+#include <indicators/indicators.hpp>
 
 namespace fs = std::filesystem;
+namespace chrono = std::chrono;
+using namespace indicators;
+using namespace option;
 
+using std::chrono::steady_clock;
 using order = std::memory_order;
-using Style = barkeep::ProgressBarStyle;
 
-auto mb(uint64_t bytes) -> float {
-  return bytes / (1024.0 * 1024.0);
+constexpr auto format_bytes(uint64_t bytes) -> std::string {
+  if (bytes < 1024)
+    return fmt::format("{} B", bytes);
+  double kb = bytes / 1024.0;
+  if (kb < 1024.0)
+    return fmt::format("{:.1f} KiB", kb);
+  double mb = kb / 1024.0;
+  if (mb < 1024.0)
+    return fmt::format("{:.2f} MiB", mb);
+  double gb = mb / 1024.0;
+  return fmt::format("{:.2f} GiB", gb);
 }
 
-struct ProgressBar {
-  ProgressBar(uint64_t files, uint64_t bytes) {
-    auto bar = barkeep::ProgressBar(&bytes_, {
-                                                 .total = mb(bytes),
-                                                 .format = "{bar} {speed:.1f} MB/s",
-                                                 .speed = 0.0,
-                                                 .speed_unit = "MB/s",
-                                                 .style = Style::Rich,
-                                                 .show = false,
-                                             });
+template <std::integral T>
+struct seek {
+  seek(T limit) : value_(0), limit_(limit), time_(std::chrono::steady_clock::now()) {}
 
-    auto align = std::to_string(files).size();
-    auto format = fmt::format("{{value:0>{0}}}/{1}", align, files);
-    auto counter = barkeep::Counter(&files_, {
-                                                 .format = format,
-                                                 .show = false,
-                                             });
-    bar_ = counter | bar;
-    bar_->show();
+  void inc(T inc = 1) { value_ = std::clamp(value_ + inc, T(0), limit_); }
+  auto value() { return value_; }
+
+  template <std::invocable<T> F>
+  auto fmt(F&& format) -> std::string {
+    auto width = limit_ == 0 ? 0 : int(std::log10(limit_)) + 1;
+    return std::format("{:{}}/{}", format(value_), width, format(limit_));
   }
+  auto fmt() -> std::string {
+    return fmt([](T value) { return value; });
+  };
 
-  void inc(uint64_t bytes) {  // `files` and `bytes` are independent
-    files_.fetch_add(1, order::seq_cst);
-    bytes_.fetch_add(mb(bytes), order::seq_cst);
+  auto speed() const -> double {
+    return static_cast<double>(value_) /
+           chrono::duration<double>(steady_clock::now() - time_).count();
   }
-
-  ~ProgressBar() { bar_->done(); }
 
  private:
-  std::atomic<float> bytes_{0};
-  std::atomic<uint64_t> files_{0};
+  T value_;
+  T limit_;
+  chrono::steady_clock::time_point time_;
+};
 
-  std::shared_ptr<barkeep::CompositeDisplay> bar_;
+struct data_t {
+  float bytes_{0};
+  uint64_t files_{0};
+  uint64_t total_{0};
+};
+
+struct Progress {
+  Progress(uint64_t files, uint64_t bytes) : files_(files), bytes_(bytes) {
+    show_console_cursor(false);
+
+    bar_ = std::make_unique<ProgressBar>(
+        BarWidth(35), ForegroundColor(Color::white), Fill("#"), Lead("#"), Remainder("."),
+        FontStyles(std::vector<FontStyle>{FontStyle::bold}), MaxProgress(files));
+  }
+
+  ~Progress() { show_console_cursor(true); }
+
+  void inc(uint64_t bytes) {
+    files_.inc(1);
+    bytes_.inc(bytes);
+    if (not bar_->is_completed())
+      tick();
+  }
+
+  void tick() {
+    bar_->set_option(option::PrefixText(files_.fmt() + " "));
+    bar_->set_option(
+        option::PostfixText(fmt::format("{}/s", format_bytes(bytes_.speed()))));
+    bar_->tick();
+  }
+
+ private:
+  seek<uint64_t> files_;
+  seek<uint64_t> bytes_;
+
+  std::unique_ptr<ProgressBar> bar_;
 };

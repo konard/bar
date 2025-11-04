@@ -46,8 +46,8 @@ struct add_t {
 };
 
 auto add_progress(config_t config, const std::vector<fs::path>& inputs,
-                  std::optional<ProgressBar>* progress) {
-#if HAVE_BARKEEP
+                  std::optional<Progress>* progress) {
+#if HAVE_INDICATORS
   if (!config.sad) {
     uint64_t files = 0;
     auto bytes =
@@ -61,7 +61,7 @@ auto add_progress(config_t config, const std::vector<fs::path>& inputs,
 }
 
 auto add(const config_t& config, const add_t& args) -> int {
-  std::optional<ProgressBar> progress;
+  std::optional<Progress> progress;
   add_progress(config, args.inputs, &progress);
 
   std::ofstream out(args.archive, ios::binary);
@@ -89,8 +89,8 @@ struct extract_t {
 };
 
 auto extract_progress(config_t config, const fs::path& archive,
-                      std::optional<ProgressBar>* progress) {
-#if HAVE_BARKEEP
+                      std::optional<Progress>* progress) {
+#if HAVE_INDICATORS
   if (!config.sad) {
     uint64_t files = 0;
     uint64_t bytes = 0;
@@ -114,7 +114,7 @@ auto extract_progress(config_t config, const fs::path& archive,
 auto extract(config_t config, const extract_t& args) -> int {
   fs::create_directories(args.output);
 
-  auto progress = std::optional<ProgressBar>();
+  auto progress = std::optional<Progress>();
   extract_progress(config, args.archive, &progress);
 
   std::ifstream in(args.archive, ios::binary);

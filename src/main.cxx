@@ -68,8 +68,6 @@ auto list_cmd(ArgumentParser& cmd) {
 auto main(int argc, char* argv[]) -> int {
   std::ios_base::sync_with_stdio(false);
 
-  auto config = config_t{};
-
   ArgumentParser program("bar", "0.1");
   program.add_description("bar - bottle archiver.");
   program.add_argument("-s", "--sad")
@@ -83,8 +81,10 @@ auto main(int argc, char* argv[]) -> int {
   std::apply([&program](auto&&... cmds) { (program.add_subparser(cmds.parser), ...); },
              commands);
 
+  auto config = config_t{};
   try {
     program.parse_args(argc, argv);
+    config.sad = program.get<bool>("--sad");
   } catch (const std::runtime_error& err) {
     fmt::eprintln(emphasis::bold | fg(terminal_color::red), "{}", err.what());
     return EXIT_FAILURE;

@@ -1,5 +1,5 @@
 #pragma once
 
-#if HAVE_BARKEEP
+#if HAVE_INDICATORS
 #include "progress.hxx"
 #endif
