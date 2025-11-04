@@ -3,5 +3,10 @@ test_dep = [
     fmt,
 ]
 
+if indicators.found()
+  test_dep += indicators
+endif
+
 subdir('fs')
 subdir('io')
+subdir('bench')

@@ -9,7 +9,6 @@
 
 #include "fmt.hxx"
 #include "sad/sad.hxx"
-#include "src/sad/progress.hxx"
 
 namespace fs = std::filesystem;
 namespace ranges = std::ranges;

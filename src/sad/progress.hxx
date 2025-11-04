@@ -66,7 +66,8 @@ struct data_t {
 };
 
 struct Progress {
-  Progress(uint64_t files, uint64_t bytes) : files_(files), bytes_(bytes) {
+  Progress(uint64_t files, uint64_t bytes, uint8_t precision = 5)
+      : files_(files), bytes_(bytes), precision_(precision) {
     show_console_cursor(false);
 
     bar_ = std::make_unique<ProgressBar>(
@@ -79,8 +80,10 @@ struct Progress {
   void inc(uint64_t bytes) {
     files_.inc(1);
     bytes_.inc(bytes);
-    if (not bar_->is_completed())
+    requests_ += bytes;
+    if (not bar_->is_completed() && (bytes_.value() / requests_) > precision_) {
       tick();
+    }
   }
 
   void tick() {
@@ -93,6 +96,7 @@ struct Progress {
  private:
   seek<uint64_t> files_;
   seek<uint64_t> bytes_;
-
+  uint64_t requests_;
+  uint64_t precision_;
   std::unique_ptr<ProgressBar> bar_;
 };
