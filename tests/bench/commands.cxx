@@ -8,7 +8,6 @@
 
 #include "../src/cmd.hxx"
 #include "../utils.hxx"
-#include "catch2/catch_test_macros.hpp"
 
 namespace fs = std::filesystem;
 namespace io = bar::io;
