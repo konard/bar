@@ -44,9 +44,10 @@ struct add_t {
   std::vector<fs::path> inputs;
 };
 
-auto add_progress(config_t config, const std::vector<fs::path>& inputs,
-                  std::optional<Progress>* progress) {
 #if HAVE_INDICATORS
+namespace progress_of {
+auto add(config_t config, const std::vector<fs::path>& inputs,
+         std::optional<Progress>* progress) {
   if (!config.sad) {
     uint64_t files = 0;
     auto bytes =
@@ -56,25 +57,49 @@ auto add_progress(config_t config, const std::vector<fs::path>& inputs,
       progress->emplace(files, bytes);
     }
   }
-#endif
 }
 
+auto extract(config_t config, const fs::path& archive,
+             std::optional<Progress>* progress) {
+  uint64_t files = 0;
+  uint64_t bytes = 0;
+
+  std::ifstream in(archive, ios::binary);
+  bar::opener op(in);
+
+  while (auto entry_opt = op.next_entry()) {
+    files += 1;
+    bytes += entry_opt->size();
+    op.skip(*entry_opt);
+  }
+
+  if (files > 1) {
+    progress->emplace(files, bytes);
+  }
+}
+}  // namespace progress
+#endif
+
 auto add(const config_t& config, const add_t& args) -> int {
+#if HAVE_INDICATORS
   std::optional<Progress> progress;
-  add_progress(config, args.inputs, &progress);
+  progress_of::add(config, args.inputs, &progress);
+#endif
 
   std::ofstream out(args.archive, ios::binary);
   auto bottle = bar::bottle(out);
 
   for (const auto& path : args.inputs) {
     if (fs::is_directory(path)) {
-      bottle.write_dir_all(path, [&progress](const fs::path& _, uint64_t size) {
+      bottle.write_dir_all(path, [&](const fs::path& _, uint64_t _size) {
+#if HAVE_INDICATORS
         if (progress) {
-          progress->inc(size);
+          progress->inc(_size);
         }
+#endif
       });
     } else if (fs::is_regular_file(path)) {
-      bottle.write_file(path); // TODO !capture in progress
+      bottle.write_file(path);  // TODO !capture in progress
     } else {
       fmt::eprintln("warning: skipping unsupported file type: {}", path.string());
     }
@@ -87,43 +112,24 @@ struct extract_t {
   fs::path output;
 };
 
-auto extract_progress(config_t config, const fs::path& archive,
-                      std::optional<Progress>* progress) {
-#if HAVE_INDICATORS
-  if (!config.sad) {
-    uint64_t files = 0;
-    uint64_t bytes = 0;
-
-    std::ifstream in(archive, ios::binary);
-    bar::opener op(in);
-
-    while (auto entry_opt = op.next_entry()) {
-      files += 1;
-      bytes += entry_opt->size();
-      op.skip(*entry_opt);
-    }
-
-    if (files > 1) {
-      progress->emplace(files, bytes);
-    }
-  }
-#endif
-}
-
 auto extract(config_t config, const extract_t& args) -> int {
   fs::create_directories(args.output);
 
+#if HAVE_INDICATORS
   auto progress = std::optional<Progress>();
-  extract_progress(config, args.archive, &progress);
+  progress_of::extract(config, args.archive, &progress);
+#endif
 
   std::ifstream in(args.archive, ios::binary);
   bar::opener op(in);
 
   while (auto entry_opt = op.next_entry()) {
-    op.unpack(*entry_opt, args.output, [&progress](const fs::path& _, uint64_t size) {
+    op.unpack(*entry_opt, args.output, [&](const fs::path& _, uint64_t _size) {
+#if HAVE_INDICATORS
       if (progress) {
-        progress->inc(size);
+        progress->inc(_size);
       }
+#endif
     });
   }
 
