@@ -2,11 +2,13 @@
 
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <vector>
 #include <string>
 
 #include "../src/cmd.hxx"
 #include "../utils.hxx"
+#include "catch2/catch_test_macros.hpp"
 
 namespace fs = std::filesystem;
 namespace io = bar::io;
@@ -18,25 +20,25 @@ void fill_directory(const fs::path& dir, size_t files, size_t size) {
   }
 }
 
-constexpr size_t small_files = 128;
+TEST_CASE("cli", "[cli]") {
+  constexpr auto files = 128;
 
-TEST_CASE("128 small files", "[cli]") {
   auto paths = scoped_paths();
 
   const auto dir = paths.path("bench");
-  fill_directory(dir, small_files, 1024);
+  fill_directory(dir, files, 1024 * 1024);
 
   const auto input = paths.file("ar.bar");
   const auto output = paths.file("out");
 
   const auto make_bench = [&](config_t config) {
-    BENCHMARK(fmt::format("a[sad={}]", config.sad)) {
+    BENCHMARK(fmt::format("a[sad={}]: 128x1024KiB files", config.sad)) {
       add_t args;
       args.archive = input;
       args.inputs.push_back(dir);
       add(config, args);
     };
-    BENCHMARK(fmt::format("x[sad={}]", config.sad)) {
+    BENCHMARK(fmt::format("x[sad={}]: 128x1024KiB files", config.sad)) {
       extract_t args;
       args.archive = input;
       args.output = output;
@@ -48,50 +50,83 @@ TEST_CASE("128 small files", "[cli]") {
   make_bench({.sad = true});
 }
 
-struct null_t : std::streambuf {
-  int overflow(int c) override { return c; }
-  std::streamsize xsputn(const char*, std::streamsize n) override { return n; }
+struct sinkbuf : std::streambuf {
+  std::string& target;
+  sinkbuf(std::string& str) : target(str) {}
+
+  std::streamsize xsputn(const char* s, std::streamsize n) override {
+    target.append(s, n);
+    return n;
+  }
 };
 
-TEST_CASE("in-place", "[memory]") {
-  const auto data = std::vector(128 * 1024, '#');
+class svbuf : public std::streambuf {
+ public:
+  svbuf(std::string_view data) {
+    char* start = const_cast<char*>(data.data());
+    char* end = start + data.size();
+    setg(start, start, end);
+  }
+};
 
-  BENCHMARK("bottle: 1024x128KiB streams") {
-    std::stringstream archive;
-    bar::bottle b(archive);
+TEST_CASE("streams", "[memory]") {
+  constexpr auto files = 128;
 
-    for (size_t i = 0; i < 1024; i++) {
-      std::stringstream input(std::string(data.begin(), data.end()));
+  const auto data = std::string(1024 * 1024, '#');
+  const auto predicted_size = 2 * files * data.size();  // estimated archive size
+
+  const auto pack_bottle = [&]() {
+    std::string output;
+    output.reserve(predicted_size);
+
+    auto sink_buf = sinkbuf(output);
+    std::ostream sink(&sink_buf);
+
+    std::stringstream input(data);
+    bar::bottle b(sink);
+
+    for (size_t i = 0; i < files; i++) {
+      input.clear();
+      input.seekg(0);
       b.write_entry(bar::header_t{.data = data.size()}, "mem/virt", input);
     }
-    return archive.str();
+    return output;
   };
 
-  std::string archive_data;
+  BENCHMARK("bottle: 128x1024KiB streams") {
+    return pack_bottle();
+  };
+
+  std::string packed = pack_bottle();
   {
-    std::stringstream archive;
-    bar::bottle b(archive);
-    for (size_t i = 0; i < 1024; i++) {
-      std::stringstream input(std::string(data.begin(), data.end()));
-      b.write_entry(bar::header_t{.data = data.size()}, "mem/virt", input);
+    std::stringstream archive(packed);
+    bar::opener op(archive);
+
+    size_t entries = 0;
+    while (auto entry_opt = op.next_entry()) {
+      CHECK(entry_opt->size() == data.size());
+      op.skip(*entry_opt);
+      entries += 1;
     }
-    archive_data = archive.str();
+    CHECK(entries == files);
   }
 
-  auto buf = null_t();
-  std::ostream null(&buf);
+  BENCHMARK("opener: 128x1024KiB streams") {
+    std::string output;
+    output.reserve(predicted_size);
 
-  BENCHMARK("opener: 1024x128KiB streams") {
-    std::stringstream archive_stream(archive_data);
-    bar::opener op(archive_stream);
+    auto sink_buf = sinkbuf(output);
+    std::ostream sink(&sink_buf);
 
-    uint64_t unpacked = 0;
+    auto source_buf = svbuf(packed);
+    std::istream archive(&source_buf);
+    bar::opener op(archive);
+
     while (auto entry_opt = op.next_entry()) {
-      auto buf = io::substream_streambuf(archive_stream.rdbuf(), entry_opt->size());
+      auto buf = io::substream_streambuf(archive.rdbuf(), entry_opt->size());
       std::istream input(&buf);
-
-      unpacked += io::copy(input, null);
+      io::copy(input, sink);
     }
-    return unpacked;
+    return output;
   };
 }
