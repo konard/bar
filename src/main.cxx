@@ -2,6 +2,7 @@
 #include <fstream>
 #include <iostream>
 #include <filesystem>
+#include <thread>
 #include <bar.hxx>
 #include <format>
 #include <ostream>
@@ -18,11 +19,12 @@ constexpr auto USAGE =
       l                List contents of archive
     options:
      -h, --help        Show this help message
+     -j, --threads N   Number of threads for parallel processing (default: hardware concurrency)
     )";
 
-auto add(const fs::path& archive_file, const std::vector<fs::path>& inputs) -> int {
+auto add(const fs::path& archive_file, const std::vector<fs::path>& inputs, size_t num_threads) -> int {
   std::ofstream out(archive_file, std::ios::binary);
-  bar::bottle b(out);
+  bar::bottle b(out, num_threads);
 
   for (const auto& input_path : inputs) {
     b.append(input_path);
@@ -32,13 +34,20 @@ auto add(const fs::path& archive_file, const std::vector<fs::path>& inputs) -> i
   return EXIT_SUCCESS;
 }
 
-auto extract(const fs::path& archive_file, const fs::path& dest_dir) -> int {
+auto extract(const fs::path& archive_file, const fs::path& dest_dir, size_t num_threads) -> int {
   fs::create_directories(dest_dir);
 
   std::ifstream in(archive_file, std::ios::binary);
-  bar::opener op(in);
-  while (auto entry_opt = op.next_entry()) {
-    op.unpack(*entry_opt, dest_dir);
+  bar::opener op(in, num_threads);
+
+  if (num_threads > 1) {
+    // Use parallel extraction
+    op.extract_all(dest_dir);
+  } else {
+    // Use sequential extraction
+    while (auto entry_opt = op.next_entry()) {
+      op.unpack(*entry_opt, dest_dir);
+    }
   }
 
   return EXIT_SUCCESS;
@@ -59,7 +68,7 @@ auto list(const fs::path& archive_file) -> int {
 auto main(int argc, char* argv[]) -> int {
   std::ios_base::sync_with_stdio(false);
 
-  argh::parser cmdl({"-o", "--output"});
+  argh::parser cmdl({"-o", "--output", "-j", "--threads"});
   cmdl.parse(argc, argv);
 
   if (cmdl[{"-h", "--help"}]) {
@@ -71,6 +80,21 @@ auto main(int argc, char* argv[]) -> int {
   if (pos_args.size() < 2) {
     std::cerr << "error: no command specified.\n" << USAGE;
     return EXIT_FAILURE;
+  }
+
+  // Parse number of threads
+  size_t num_threads = std::thread::hardware_concurrency();
+  std::string threads_str;
+  if (cmdl({"-j", "--threads"}) >> threads_str) {
+    try {
+      num_threads = std::stoull(threads_str);
+      if (num_threads == 0) {
+        num_threads = std::thread::hardware_concurrency();
+      }
+    } catch (const std::exception&) {
+      std::cerr << "error: invalid thread count.\n";
+      return EXIT_FAILURE;
+    }
   }
 
   const auto& command = pos_args[1];
@@ -85,7 +109,7 @@ auto main(int argc, char* argv[]) -> int {
     for (size_t i = 3; i < pos_args.size(); ++i) {
       inputs.emplace_back(pos_args[i]);
     }
-    return add(archive_file, inputs);
+    return add(archive_file, inputs, num_threads);
   }
 
   if (command == "x") {
@@ -96,7 +120,7 @@ auto main(int argc, char* argv[]) -> int {
     fs::path archive_file = pos_args[2];
     fs::path output;
     cmdl({"-o", "--output"}, ".") >> output;
-    return extract(archive_file, output);
+    return extract(archive_file, output, num_threads);
   }
 
   if (command == "l") {
